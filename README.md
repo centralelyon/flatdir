@@ -298,6 +298,12 @@ To natively extract the MIME type of a file efficiently based on its file extens
 python -m flatdir . --fields src/flatdir/plugins/mime.py
 ```
 
+To classify files by filename across common file types, map the `classify.py` plugin. It emits `extension`, `compound_extension`, `mime_type`, `media_type`, `file_kind`, `file_family`, `classification_source`, and `classification_confidence`. This supports broad categories such as `image`, `video`, `audio`, `document`, `spreadsheet`, `presentation`, `archive`, `data`, `code`, `config`, `font`, `calendar`, `email`, `geospatial`, `notebook`, `executable`, and `unknown`.
+
+```bash
+python -m flatdir . --fields src/flatdir/plugins/classify.py --only file_kind=video
+```
+
 To extract plain-text specific properties (such as calculating the `text_lines`, `text_words`, `text_characters`, and `text_is_blank` booleans) from text-based file formats (`.txt`, `.md`, `.json`, `.csv`, etc.), use `text.py`. It operates efficiently via an in-memory cache evaluating binaries exactly once per file:
 
 ```bash
@@ -440,7 +446,7 @@ Additional fields can be added as plugins. See `src/flatdir/plugins` for example
 
 ## Similar or related tools
 
-- [jq](https://jqlang.org/) - A command-line JSON processor that can be used to manipulate and query JSON data, including file metadata.
+- [jq](https://jqlang.org/) - A command-line JSON processor that can be used to manipulate and query JSON data, including file metadata. Helpful for instance to display only the first entry `python3.14 -m flatdir . | jq -s '.[0]'`
 - [Nginx Autoindex](https://nginx.org/en/docs/http/ngx_http_autoindex_module.html#autoindex_format) or [Apache mode_autoindex](https://httpd.apache.org/docs/current/mod/mod_autoindex.html) - For serving static files with directory listing capabilities as JSON.
 - [gron](https://github.com/tomnomnom/gron) - A command-line tool that transforms JSON into a flat, line-oriented format, making it easier to grep and manipulate with other command-line tools.
 - [dasel](https://github.com/TomWright/dasel) - A command-line tool for querying and manipulating data structures like JSON, YAML, and XML, to extract file metadata.
