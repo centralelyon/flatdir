@@ -15,6 +15,7 @@ Options:
   --add field=value          Inject static metadata values sequentially across arrays.
   --dict-field KEY[=FILE]    Extract KEY from FILE in each dir (FILE defaults to <dir>.json).
   --include-json [FILE]      Embed the entire FILE payload recursively under KEY in each dir.
+  --merge-json [FILE]        Merge FILE JSON object fields into each directory entry.
   --join FILE:REM:LOC        Merge matched external database FILE entries mapping REM back to LOC.
   --match PATTERN            Apply regex validation pattern filters across filename nodes.
   --sort FIELD               Configure topological sequence ordering mapped by parameter.
@@ -49,6 +50,47 @@ from .listing import list_entries
 from .plugins_loader import load_fields_file
 from .compare import compare_entries
 from .plugins import options as plugin_options
+
+
+_FLAGS_WITH_VALUES = {
+    "--limit",
+    "--depth",
+    "--min-depth",
+    "--add-depth",
+    "--output",
+    "--diff",
+    "--ics-component",
+    "--subfolders-whitelist",
+    "--subfolders-separator",
+    "--pattern-id-separator",
+    "--fields",
+    "--exclude",
+    "--only",
+    "--add",
+    "--dict-field",
+    "--include-json",
+    "--merge-json",
+    "--join",
+    "--match",
+    "--sort",
+}
+
+
+def _has_other_positional(argv: list[str], idx: int) -> bool:
+    skip_next = False
+    excluded_indexes = {idx, idx + 1}
+    for index, arg in enumerate(argv):
+        if index in excluded_indexes:
+            continue
+        if skip_next:
+            skip_next = False
+            continue
+        if arg in _FLAGS_WITH_VALUES:
+            skip_next = True
+            continue
+        if not arg.startswith("-"):
+            return True
+    return False
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -308,13 +350,18 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     # parse --include-json flags (repeatable: --include-json [KEY=FILE])
-    include_jsons: list[tuple[str, str | None]] = []
-    while "--include-json" in argv:
-        idx = argv.index("--include-json")
+    # and --merge-json flags (repeatable: --merge-json [FILE]).
+    # A None key means the parsed JSON object should be merged into the entry.
+    include_jsons: list[tuple[str | None, str | None]] = []
+    while "--include-json" in argv or "--merge-json" in argv:
+        include_idx = argv.index("--include-json") if "--include-json" in argv else len(argv)
+        merge_idx = argv.index("--merge-json") if "--merge-json" in argv else len(argv)
+        idx = min(include_idx, merge_idx)
+        merge = argv[idx] == "--merge-json"
         
-        # Check if there is a next argument that isn't a flag and isn't the final positional path
-        # If there is another arg, and it's not a flag (like --depth), and there's STILL another arg after it (the path) 
-        # or it has an '=' sign in it...
+        # Check if there is a next argument that isn't a flag and isn't the positional path.
+        # If there is another positional argument for the path or the value has '=' syntax,
+        # treat this as the include-json option value.
         has_value = False
         raw = ""
         
@@ -322,20 +369,23 @@ def main(argv: list[str] | None = None) -> int:
             next_arg = argv[idx + 1]
             if not next_arg.startswith("-"):
                 # It might be the path. If it's the path, it would be the last argument
-                if idx + 1 < len(argv) - 1 or "=" in next_arg:
+                if _has_other_positional(argv, idx) or "=" in next_arg:
                     has_value = True
                     raw = next_arg
                     
         if has_value:
             argv = argv[:idx] + argv[idx + 2 :]
-            if "=" in raw:
+            if merge:
+                _, has_separator, filename = raw.partition("=")
+                include_jsons.append((None, filename if has_separator else raw))
+            elif "=" in raw:
                 key, _, filename = raw.partition("=")
                 include_jsons.append((key, filename))
             else:
                 include_jsons.append((raw, None))
         else:
             argv = argv[:idx] + argv[idx + 1 :]
-            include_jsons.append(("include", None))
+            include_jsons.append((None if merge else "include", None))
 
     # parse --join flags (repeatable: --join FILE:REMOTE_KEY[:LOCAL_KEY])
     joins: list[tuple[str, str, str]] = []

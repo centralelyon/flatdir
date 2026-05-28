@@ -10,7 +10,7 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Sequence
 
 from .plugins import defaults as _defaults
 from .plugins_loader import load_fields_file
@@ -35,7 +35,7 @@ def list_entries(
     only: list[tuple[str, str]] | None = None,
     add_fields: dict[str, object] | None = None,
     dict_fields: list[tuple[str, str | None]] | None = None,
-    include_jsons: list[tuple[str, str | None]] | None = None,
+    include_jsons: Sequence[tuple[str | None, str | None]] | None = None,
     joins: list[tuple[str, str, str]] | None = None,
     match: str | None = None,
     sort_by: str | None = None,
@@ -137,7 +137,7 @@ def _process_entry(
     add_fields: dict[str, object] | None,
     add_depth: int | None,
     dict_fields: list[tuple[str, str | None]] | None = None,
-    include_jsons: list[tuple[str, str | None]] | None = None,
+    include_jsons: Sequence[tuple[str | None, str | None]] | None = None,
     joins: list[tuple[str, str, str]] | None = None,
     exclude: list[tuple[str, str]] | None = None,
     only: list[tuple[str, str]] | None = None,
@@ -204,9 +204,9 @@ def _apply_dict_fields(
 def _apply_include_jsons(
     entry: dict[str, object], 
     directory_path: Path, 
-    include_jsons: list[tuple[str, str | None]]
+    include_jsons: Sequence[tuple[str | None, str | None]]
 ) -> None:
-    """Read full files and embed their entire parsed JSON dictionary under target key."""
+    """Read full files and embed or merge their entire parsed JSON payload."""
     node_name = str(entry.get("name", directory_path.name))
 
     for key, custom_filename in include_jsons:
@@ -214,8 +214,12 @@ def _apply_include_jsons(
         json_path = directory_path / target_file
         
         file_data = _read_json_file(json_path)
+        if key is None:
+            if isinstance(file_data, dict):
+                entry.update(file_data)
+            continue
         # If the file exists and is valid json, we inject the whole parsed object (list, dict, string...)
-        if file_data is not None: 
+        if file_data is not None:
             entry[key] = file_data
 
 

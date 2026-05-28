@@ -247,6 +247,49 @@ def test_cli_include_json_custom_file(tmp_path: Path, capsys):
     assert mos_entry["payload"]["active"] is True
 
 
+def test_cli_merge_json_default(tmp_path: Path, capsys):
+    """--merge-json should merge <dirname>.json into the directory entry."""
+    scan_dir = tmp_path / "data"
+    scan_dir.mkdir()
+
+    sub_dir = scan_dir / "MSO"
+    sub_dir.mkdir()
+    (sub_dir / "MSO.json").write_text('{"cours": "Dataviz", "credits": 5}', encoding="utf-8")
+
+    rc = main(["--merge-json", str(scan_dir)])
+    assert rc == 0
+
+    out, _ = capsys.readouterr()
+    data = json.loads(out)
+
+    mso_entry = next((e for e in data if e["name"] == "MSO"), None)
+    assert mso_entry is not None
+    assert "include" not in mso_entry
+    assert mso_entry["cours"] == "Dataviz"
+    assert mso_entry["credits"] == 5
+
+
+def test_cli_merge_json_custom_file(tmp_path: Path, capsys):
+    """--merge-json FILE should merge FILE into the directory entry."""
+    scan_dir = tmp_path / "data"
+    scan_dir.mkdir()
+
+    sub_dir = scan_dir / "MOS"
+    sub_dir.mkdir()
+    (sub_dir / "meta.json").write_text('{"active": true}', encoding="utf-8")
+
+    rc = main([str(scan_dir), "--merge-json", "meta.json"])
+    assert rc == 0
+
+    out, _ = capsys.readouterr()
+    data = json.loads(out)
+
+    mos_entry = next((e for e in data if e["name"] == "MOS"), None)
+    assert mos_entry is not None
+    assert "include" not in mos_entry
+    assert mos_entry["active"] is True
+
+
 def test_cli_join_default_local_key(tmp_path: Path, capsys):
     """--join FILE:REMOTE_KEY should join entries matching name=REMOTE_KEY."""
     scan_dir = tmp_path / "data"
@@ -372,4 +415,3 @@ def test_cli_pattern_fullyr_keywords(tmp_path: Path, capsys):
     assert no_match.get("pattern_year") is None
     assert no_match.get("pattern_keywords") is None
     assert no_match.get("pattern_date") is None
-
