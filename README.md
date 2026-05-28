@@ -204,6 +204,12 @@ Example output:
 python -m flatdir . --exclude type=directory    
 ```
 
+`--exclude-contains` to exclude entries when a field contains any comma-separated value. Matching is case-insensitive:
+
+```bash
+python -m flatdir . --exclude-contains name=SKIP,OMIT
+```
+
 `--only` to include ONLY entries matching a field value (opposite of exclude):
 
 ```bash
@@ -368,9 +374,12 @@ python -m flatdir . --dict-field author=meta.json --dict-field version
 
 `--include-json [FILE]` to deeply embed the completely parsed body of a JSON `FILE` located within each traversed directory. The entire file will be mounted in the JSON output specifically inside a top-level key named `"include"`.
 If no file is explicitly described, it attempts to load `<dirname>.json` by default. You can also override the target key using the syntax `--include-json KEY=FILE`.
+Use `--merge-json [FILE]` when the JSON file is an object and its fields should be merged directly into the directory's output object instead of nested under `"include"`. If no file is described, it also defaults to `<dirname>.json`.
 
 ```bash
 python -m flatdir . --include-json
+python -m flatdir . --merge-json
+python -m flatdir . --merge-json meta.json
 ```
 
 `--join FILE:REMOTE_KEY[:LOCAL_KEY]` acts as a powerful relational operator (similar to a SQL LEFT JOIN). It extracts entries dynamically from a standalone local database JSON array (or dictionary) mapped by the specified arguments, and merges their inner properties natively directly to the matching dynamically generated Flatdir outputs. 

@@ -11,6 +11,8 @@ Options:
   --diff FILE                Compare the current flatdir result with FILE and output only changes.
   --fields FILE              Path to a python file defining custom formatting.
   --exclude field=value      Exclude objects precisely matching boolean parameters.
+  --exclude-contains field=v1,v2
+                             Exclude objects whose field contains any value.
   --only field=value         Mandate object mapping fields validating correctly.
   --add field=value          Inject static metadata values sequentially across arrays.
   --dict-field KEY[=FILE]    Extract KEY from FILE in each dir (FILE defaults to <dir>.json).
@@ -45,11 +47,15 @@ import time
 import datetime
 import shlex
 from pathlib import Path
+from typing import Sequence
 
 from .listing import list_entries
 from .plugins_loader import load_fields_file
 from .compare import compare_entries
 from .plugins import options as plugin_options
+
+FilterValue = str | Sequence[str]
+FilterRule = tuple[str, FilterValue]
 
 
 _FLAGS_WITH_VALUES = {
@@ -65,6 +71,7 @@ _FLAGS_WITH_VALUES = {
     "--pattern-id-separator",
     "--fields",
     "--exclude",
+    "--exclude-contains",
     "--only",
     "--add",
     "--dict-field",
@@ -91,6 +98,19 @@ def _has_other_positional(argv: list[str], idx: int) -> bool:
         if not arg.startswith("-"):
             return True
     return False
+
+
+def _parse_filter_values(value: str, keep_empty: bool = False, allow_brackets: bool = True) -> list[str]:
+    if value == "":
+        return [""] if keep_empty else []
+    if allow_brackets and value.startswith("[") and value.endswith("]"):
+        try:
+            values = [str(v) for v in json.loads(value)]
+        except json.JSONDecodeError:
+            values = [v.strip().strip("'\"") for v in value[1:-1].split(",")]
+        return values if keep_empty else [v for v in values if v]
+    values = [v.strip() for v in value.split(",")]
+    return values if keep_empty else [v for v in values if v]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -257,7 +277,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     # parse --exclude flags (repeatable: --exclude field=value --exclude field2=value2)
-    exclude: list[tuple[str, str]] = []
+    exclude: list[FilterRule] = []
     while "--exclude" in argv:
         try:
             idx = argv.index("--exclude")
@@ -270,21 +290,28 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 return 1
             field_name, _, value = raw.partition("=")
-            if value.startswith("[") and value.endswith("]"):
-                try:
-                    # Parse valid JSON arrays mapping to multiple conditions
-                    for v in json.loads(value):
-                        exclude.append((field_name, str(v)))
-                    continue
-                except json.JSONDecodeError:
-                    # Fallback to simple comma splitting if manually written [a,b]
-                    for v in value[1:-1].split(","):
-                        if v.strip():
-                            exclude.append((field_name, v.strip().strip("'\"")))
-                    continue
-            exclude.append((field_name, value))
+            exclude.append((field_name, _parse_filter_values(value, keep_empty=True)))
         except IndexError:
             print("error: --exclude requires a field=value argument", file=sys.stderr)
+            return 1
+
+    # parse --exclude-contains flags (repeatable: --exclude-contains field=value1,value2)
+    exclude_contains: list[FilterRule] = []
+    while "--exclude-contains" in argv:
+        try:
+            idx = argv.index("--exclude-contains")
+            raw = argv[idx + 1]
+            argv = argv[:idx] + argv[idx + 2 :]
+            if "=" not in raw:
+                print(
+                    "error: --exclude-contains requires field=value format",
+                    file=sys.stderr,
+                )
+                return 1
+            field_name, _, value = raw.partition("=")
+            exclude_contains.append((field_name, _parse_filter_values(value, allow_brackets=False)))
+        except IndexError:
+            print("error: --exclude-contains requires a field=value argument", file=sys.stderr)
             return 1
 
     # parse --only flags (repeatable: --only field=value)
@@ -545,7 +572,7 @@ def main(argv: list[str] | None = None) -> int:
         if add_fields and add_depth is None:
             for entry in entries:
                 entry.update(add_fields)
-        entries = _filter_json_entries(entries, exclude or None, only or None)
+        entries = _filter_json_entries(entries, exclude or None, exclude_contains or None, only or None)
         if sort_by:
             entries.sort(key=lambda entry: _json_sort_value(entry.get(sort_by)), reverse=sort_desc)
         if limit is not None and limit >= 0:
@@ -559,6 +586,7 @@ def main(argv: list[str] | None = None) -> int:
             add_depth=add_depth,
             fields=fields,
             exclude=exclude or None,
+            exclude_contains=exclude_contains or None,
             only=only or None,
             add_fields=add_fields or None,
             dict_fields=dict_fields or None,
@@ -662,20 +690,39 @@ def main(argv: list[str] | None = None) -> int:
 
 def _filter_json_entries(
     entries: list[dict[str, object]],
-    exclude: list[tuple[str, str]] | None,
+    exclude: Sequence[FilterRule] | None,
+    exclude_contains: Sequence[FilterRule] | None,
     only: list[tuple[str, str | None]] | None,
 ) -> list[dict[str, object]]:
     return [
         entry
         for entry in entries
-        if not _json_entry_excluded(entry, exclude) and _json_entry_included(entry, only)
+        if (
+            not _json_entry_excluded(entry, exclude)
+            and not _json_entry_excluded_contains(entry, exclude_contains)
+            and _json_entry_included(entry, only)
+        )
     ]
 
 
-def _json_entry_excluded(entry: dict[str, object], exclude: list[tuple[str, str]] | None) -> bool:
+def _json_entry_excluded(entry: dict[str, object], exclude: Sequence[FilterRule] | None) -> bool:
     if not exclude:
         return False
-    return any(_json_value_matches(entry.get(field_name), value) for field_name, value in exclude)
+    return any(
+        _json_value_matches(entry.get(field_name), value)
+        for field_name, values in exclude
+        for value in _filter_value_strings(values)
+    )
+
+
+def _json_entry_excluded_contains(entry: dict[str, object], exclude_contains: Sequence[FilterRule] | None) -> bool:
+    if not exclude_contains:
+        return False
+    return any(
+        _json_value_contains(entry.get(field_name), value)
+        for field_name, values in exclude_contains
+        for value in _filter_value_strings(values)
+    )
 
 
 def _json_entry_included(entry: dict[str, object], only: list[tuple[str, str | None]] | None) -> bool:
@@ -697,6 +744,23 @@ def _json_value_matches(entry_value: object, value: str) -> bool:
             return str(entry_value["value"]) == value
         return False
     return str(entry_value if entry_value is not None else "") == value
+
+
+def _json_value_contains(entry_value: object, value: str) -> bool:
+    needle = value.casefold()
+    if isinstance(entry_value, list):
+        return any(_json_value_contains(item, value) for item in entry_value)
+    if isinstance(entry_value, dict):
+        if "value" in entry_value:
+            return needle in str(entry_value["value"]).casefold()
+        return False
+    return needle in str(entry_value if entry_value is not None else "").casefold()
+
+
+def _filter_value_strings(value: FilterValue) -> tuple[str, ...]:
+    if isinstance(value, str):
+        return (value,)
+    return tuple(str(v) for v in value)
 
 
 def _json_sort_value(value: object) -> tuple[int, object]:

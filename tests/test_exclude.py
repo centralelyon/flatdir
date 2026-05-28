@@ -49,6 +49,43 @@ def test_exclude_by_type(tmp_path: Path):
     assert "subdir" not in names
 
 
+def test_exclude_accepts_value_arrays(tmp_path: Path):
+    """Exclude should accept one field mapped to multiple values."""
+    (tmp_path / "file.txt").write_text("f")
+    (tmp_path / "subdir").mkdir()
+
+    entries = list_entries(tmp_path, exclude=[("type", ["directory", "file"])])
+    assert entries == []
+
+
+def test_exclude_contains_by_name(tmp_path: Path):
+    """Exclude contains should remove entries whose field contains any value."""
+    (tmp_path / "SKIP-agenda").mkdir()
+    (tmp_path / "omit-notes").mkdir()
+    (tmp_path / "minutes").mkdir()
+
+    entries = list_entries(
+        tmp_path,
+        exclude_contains=[("name", "SKIP"), ("name", "OMIT")],
+    )
+    names = [e["name"] for e in entries]
+    assert names == ["minutes"]
+
+
+def test_exclude_contains_accepts_value_arrays(tmp_path: Path):
+    """Exclude contains should accept one field mapped to multiple values."""
+    (tmp_path / "SKIP-agenda").mkdir()
+    (tmp_path / "omit-notes").mkdir()
+    (tmp_path / "minutes").mkdir()
+
+    entries = list_entries(
+        tmp_path,
+        exclude_contains=[("name", ["SKIP", "OMIT"])],
+    )
+    names = [e["name"] for e in entries]
+    assert names == ["minutes"]
+
+
 def test_exclude_multiple_rules(tmp_path: Path):
     """Multiple exclude rules should all apply (OR logic)."""
     (tmp_path / ".hidden").write_text("h")
@@ -114,6 +151,26 @@ def test_cli_exclude_with_fields(tmp_path: Path, capsys):
     assert ".secret" not in names
 
 
+def test_cli_exclude_contains_name_csv_with_no_defaults(tmp_path: Path, capsys):
+    """--exclude-contains name=SKIP,OMIT filters directory names case-insensitively."""
+    (tmp_path / "SKIP-2024").mkdir()
+    (tmp_path / "omit-draft").mkdir()
+    (tmp_path / "minutes").mkdir()
+    (tmp_path / "notes.txt").write_text("n")
+
+    rc = main([
+        str(tmp_path),
+        "--only", "type=directory",
+        "--depth", "0",
+        "--no-defaults",
+        "--exclude-contains", "name=SKIP,OMIT",
+    ])
+    assert rc == 0
+
+    data = json.loads(capsys.readouterr().out)
+    assert data == [{"name": "minutes"}]
+
+
 def test_cli_exclude_missing_argument(capsys):
     """--exclude without a value should return error code 1."""
     rc = main(["--exclude"])
@@ -124,6 +181,13 @@ def test_cli_exclude_missing_argument(capsys):
 def test_cli_exclude_bad_format(tmp_path: Path, capsys):
     """--exclude without = separator should return error code 1."""
     rc = main(["--exclude", "noequals", str(tmp_path)])
+    assert rc == 1
+    assert "error" in capsys.readouterr().err.lower()
+
+
+def test_cli_exclude_contains_bad_format(tmp_path: Path, capsys):
+    """--exclude-contains without = separator should return error code 1."""
+    rc = main(["--exclude-contains", "name", str(tmp_path)])
     assert rc == 1
     assert "error" in capsys.readouterr().err.lower()
 

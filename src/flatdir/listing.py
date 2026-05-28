@@ -16,6 +16,8 @@ from .plugins import defaults as _defaults
 from .plugins_loader import load_fields_file
 
 FieldFunc = Callable[[Path, Path], object]
+FilterValue = str | Sequence[str]
+FilterRule = tuple[str, FilterValue]
 
 # built-in default fields, loaded once
 DEFAULT_FIELDS = load_fields_file(_defaults.__file__)
@@ -31,7 +33,8 @@ def list_entries(
     min_depth: int | None = None,
     add_depth: int | None = None,
     fields: dict[str, object] | None = None,
-    exclude: list[tuple[str, str]] | None = None,
+    exclude: Sequence[FilterRule] | None = None,
+    exclude_contains: Sequence[FilterRule] | None = None,
     only: list[tuple[str, str]] | None = None,
     add_fields: dict[str, object] | None = None,
     dict_fields: list[tuple[str, str | None]] | None = None,
@@ -83,6 +86,7 @@ def list_entries(
                 include_jsons=include_jsons,
                 joins=joins,
                 exclude=exclude,
+                exclude_contains=exclude_contains,
                 only=only,
                 pattern=pattern
             )
@@ -98,6 +102,7 @@ def list_entries(
                 add_fields, add_depth,
                 joins=joins,
                 exclude=exclude,
+                exclude_contains=exclude_contains,
                 only=only,
                 pattern=pattern
             )
@@ -139,7 +144,8 @@ def _process_entry(
     dict_fields: list[tuple[str, str | None]] | None = None,
     include_jsons: Sequence[tuple[str | None, str | None]] | None = None,
     joins: list[tuple[str, str, str]] | None = None,
-    exclude: list[tuple[str, str]] | None = None,
+    exclude: Sequence[FilterRule] | None = None,
+    exclude_contains: Sequence[FilterRule] | None = None,
     only: list[tuple[str, str]] | None = None,
     pattern: re.Pattern[str] | None = None,
 ) -> dict[str, object] | None:
@@ -163,7 +169,12 @@ def _process_entry(
     if joins:
         _apply_joins(entry, joins)
 
-    if _excluded(entry, exclude, p, root) or not _included(entry, only, p, root) or not _matched(entry, pattern, p, root):
+    if (
+        _excluded(entry, exclude, p, root)
+        or _excluded_contains(entry, exclude_contains, p, root)
+        or not _included(entry, only, p, root)
+        or not _matched(entry, pattern, p, root)
+    ):
         return None
 
     if min_depth is not None and min_depth > 0 and item_depth < min_depth:
@@ -250,7 +261,7 @@ def _apply_joins(
                         entry[k] = v
 
 
-def _excluded(entry: dict[str, object], exclude: list[tuple[str, str]] | None, p: Path, root: Path) -> bool:
+def _excluded(entry: dict[str, object], exclude: Sequence[FilterRule] | None, p: Path, root: Path) -> bool:
     """Return True if *entry* matches any of the exclude rules."""
     if not exclude:
         return False
@@ -260,9 +271,31 @@ def _excluded(entry: dict[str, object], exclude: list[tuple[str, str]] | None, p
             func = getattr(_defaults, field_name)
             if callable(func):
                 entry_val = func(p, root)
-        if str(entry_val if entry_val is not None else "") == value:
+        if str(entry_val if entry_val is not None else "") in _filter_value_strings(value):
             return True
     return False
+
+
+def _excluded_contains(entry: dict[str, object], exclude_contains: Sequence[FilterRule] | None, p: Path, root: Path) -> bool:
+    """Return True if *entry* contains any of the exclude values."""
+    if not exclude_contains:
+        return False
+    for field_name, value in exclude_contains:
+        entry_val = entry.get(field_name)
+        if entry_val is None and field_name in _defaults.__dict__:
+            func = getattr(_defaults, field_name)
+            if callable(func):
+                entry_val = func(p, root)
+        entry_text = str(entry_val if entry_val is not None else "").casefold()
+        if any(v.casefold() in entry_text for v in _filter_value_strings(value)):
+            return True
+    return False
+
+
+def _filter_value_strings(value: FilterValue) -> tuple[str, ...]:
+    if isinstance(value, str):
+        return (value,)
+    return tuple(str(v) for v in value)
 
 
 def _included(entry: dict[str, object], only: list[tuple[str, str]] | None, p: Path, root: Path) -> bool:
