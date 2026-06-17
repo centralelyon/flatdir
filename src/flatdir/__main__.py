@@ -4,6 +4,7 @@ Usage: python -m flatdir [OPTIONS] [path]
        python -m flatdir diff FILE.json
 
 Options:
+  --url URL, -u URL          Fetch a remote HTML directory listing URL.
   --limit N                  Limit the number of entries returned to N.
   --depth N                  Limit the directory traversal depth to max N.
   --min-depth N              Filter out objects positioned shallower than depth N.
@@ -82,6 +83,8 @@ _FLAGS_WITH_VALUES = {
     "--join",
     "--match",
     "--sort",
+    "--url",
+    "-u",
 }
 
 
@@ -257,6 +260,22 @@ def main(argv: list[str] | None = None) -> int:
     if compare_json_path is not None and diff_json_path is not None:
         print("error: use either --diff FILE or diff FILE.json, not both", file=sys.stderr)
         return 1
+
+    # parse --url/-u flag if present
+    url: str | None = None
+    for url_flag in ("--url", "-u"):
+        if url_flag in argv:
+            try:
+                idx = argv.index(url_flag)
+                url = argv[idx + 1]
+                argv = argv[:idx] + argv[idx + 2 :]
+                if url.startswith("-"):
+                    print(f"error: {url_flag} requires a URL argument", file=sys.stderr)
+                    return 1
+            except IndexError:
+                print(f"error: {url_flag} requires a URL argument", file=sys.stderr)
+                return 1
+            break
 
     # parse --fields flags (repeatable)
 
@@ -544,15 +563,36 @@ def main(argv: list[str] | None = None) -> int:
         print("error: too many positional arguments", file=sys.stderr)
         return 1
 
+    if url is not None and positionals:
+        print("error: use either --url URL or a local path, not both", file=sys.stderr)
+        return 1
+
     path = Path(positionals[0]) if positionals else Path(".")
-    if path.is_file() and path.suffix.lower() in {".ics", ".ical"}:
+    if url is None and path.is_file() and path.suffix.lower() in {".ics", ".ical"}:
         ics_mode = True
 
-    if not path.exists():
+    if url is not None and (
+        ics_mode
+        or fields
+        or dict_fields
+        or include_jsons
+        or joins
+        or absolute
+    ):
+        print(
+            "error: --url cannot be combined with local path options: "
+            "--ics, --fields, --dict-field, --include-json, --merge-json, --join, --absolute",
+            file=sys.stderr,
+        )
+        return 1
+
+    if url is None and not path.exists():
         print(f"path does not exist: {path}", file=sys.stderr)
         return 2
 
-    if ics_mode:
+    if url is not None:
+        pass
+    elif ics_mode:
         if not path.is_file():
             print(f"path is not an ICS file: {path}", file=sys.stderr)
             return 2
@@ -582,7 +622,31 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     # generate the actual list of entries to be returned as JSON
-    if ics_mode:
+    if url is not None:
+        from .url_listing import UrlListingError, list_url_entries
+
+        try:
+            entries = list_url_entries(
+                url,
+                limit=limit,
+                depth=depth,
+                min_depth=min_depth,
+                add_depth=add_depth,
+                exclude=exclude or None,
+                exclude_contains=exclude_contains or None,
+                only=only or None,
+                add_fields=add_fields or None,
+                match=match,
+                sort_by=sort_by,
+                sort_desc=sort_desc,
+                ignore_typical=ignore_typical,
+                use_defaults=not no_defaults,
+                exclude_folders=exclude_folders or None,
+            )
+        except UrlListingError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+    elif ics_mode:
         from .ics import list_ics_entries
 
         entries = list_ics_entries(path, component=ics_component)
@@ -634,7 +698,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if compare_json_path is None:
         if tree:
-            out_data = _build_tree(entries, path.name)
+            out_data = _build_tree(entries, _root_output_name(url) if url is not None else path.name)
         elif nested:
             out_data = _build_nested(entries)
 
@@ -789,6 +853,16 @@ def _json_sort_value(value: object) -> tuple[int, object]:
     if isinstance(value, (int, float)):
         return (1, value)
     return (2, str(value).lower())
+
+
+def _root_output_name(url: str | None) -> str:
+    if url is None:
+        return "."
+    import urllib.parse
+
+    parsed = urllib.parse.urlparse(url)
+    path_name = Path(parsed.path.rstrip("/")).name
+    return path_name or parsed.netloc or url
 
 
 def _load_flatdir_entries_for_diff(json_path: str) -> list[dict[str, object]]:

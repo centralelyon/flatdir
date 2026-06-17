@@ -81,6 +81,13 @@ Use `--help` to display all available options.
 python -m flatdir . --limit 10
 ```
 
+`--url URL` or `-u URL` to fetch a remote HTML directory listing instead of walking a local directory:
+
+```bash
+python -m flatdir --url https://example.org/files/
+python -m flatdir -u https://example.org/files/ --depth 1
+```
+
 `--depth N` to limit the depth of the directory tree:
 
 ```bash
