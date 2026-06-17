@@ -81,6 +81,13 @@ Use `--help` to display all available options.
 python -m flatdir . --limit 10
 ```
 
+`--url URL` or `-u URL` to fetch a remote HTML directory listing instead of walking a local directory:
+
+```bash
+python -m flatdir --url https://example.org/files/
+python -m flatdir -u https://example.org/files/ --depth 1
+```
+
 `--depth N` to limit the depth of the directory tree:
 
 ```bash
@@ -202,6 +209,19 @@ Example output:
 
 ```bash
 python -m flatdir . --exclude type=directory    
+```
+
+`--exclude-contains` to exclude entries when a field contains any comma-separated value. Matching is case-insensitive:
+
+```bash
+python -m flatdir . --exclude-contains name=SKIP,OMIT
+```
+
+`--exclude-folder` to exclude a folder name or relative path, including all of its contents:
+
+```bash
+python -m flatdir . --exclude-folder node_modules
+python -m flatdir . --exclude-folder archive/old
 ```
 
 `--only` to include ONLY entries matching a field value (opposite of exclude):
@@ -368,9 +388,12 @@ python -m flatdir . --dict-field author=meta.json --dict-field version
 
 `--include-json [FILE]` to deeply embed the completely parsed body of a JSON `FILE` located within each traversed directory. The entire file will be mounted in the JSON output specifically inside a top-level key named `"include"`.
 If no file is explicitly described, it attempts to load `<dirname>.json` by default. You can also override the target key using the syntax `--include-json KEY=FILE`.
+Use `--merge-json [FILE]` when the JSON file is an object and its fields should be merged directly into the directory's output object instead of nested under `"include"`. If no file is described, it also defaults to `<dirname>.json`.
 
 ```bash
 python -m flatdir . --include-json
+python -m flatdir . --merge-json
+python -m flatdir . --merge-json meta.json
 ```
 
 `--join FILE:REMOTE_KEY[:LOCAL_KEY]` acts as a powerful relational operator (similar to a SQL LEFT JOIN). It extracts entries dynamically from a standalone local database JSON array (or dictionary) mapped by the specified arguments, and merges their inner properties natively directly to the matching dynamically generated Flatdir outputs. 
@@ -443,6 +466,8 @@ Additional fields can be added as plugins. See `src/flatdir/plugins` for example
 - Continuous observation within your directory by using Meta's [`watchman`](https://facebook.github.io/watchman/) tool with first `watchman watch` and then trigger the rebuild script matching any pattern changes `watchman-make -p '**/*' --run 'python -m flatdir . --output index.json'`
 
 - Validate your file inventory with [Great Expectations](https://greatexpectations.io/): generate a flat JSON index with `python -m flatdir . --output index.json`, load it as a pandas DataFrame, and define expectations on file metadata (entry count, naming conventions, allowed extensions, size thresholds, etc.) to detect structural regressions in your dataset directories. See [`examples/validate_with_great_expectations.py`](examples/validate_with_great_expectations.py) for a ready-to-run example.
+
+- 
 
 ## Similar or related tools
 

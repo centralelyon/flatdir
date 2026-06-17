@@ -10,12 +10,14 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Sequence
 
 from .plugins import defaults as _defaults
 from .plugins_loader import load_fields_file
 
 FieldFunc = Callable[[Path, Path], object]
+FilterValue = str | Sequence[str]
+FilterRule = tuple[str, FilterValue]
 
 # built-in default fields, loaded once
 DEFAULT_FIELDS = load_fields_file(_defaults.__file__)
@@ -31,11 +33,12 @@ def list_entries(
     min_depth: int | None = None,
     add_depth: int | None = None,
     fields: dict[str, object] | None = None,
-    exclude: list[tuple[str, str]] | None = None,
+    exclude: Sequence[FilterRule] | None = None,
+    exclude_contains: Sequence[FilterRule] | None = None,
     only: list[tuple[str, str]] | None = None,
     add_fields: dict[str, object] | None = None,
     dict_fields: list[tuple[str, str | None]] | None = None,
-    include_jsons: list[tuple[str, str | None]] | None = None,
+    include_jsons: Sequence[tuple[str | None, str | None]] | None = None,
     joins: list[tuple[str, str, str]] | None = None,
     match: str | None = None,
     sort_by: str | None = None,
@@ -43,6 +46,7 @@ def list_entries(
     ignore_typical: bool = False,
     use_defaults: bool = True,
     absolute: bool = False,
+    exclude_folders: Sequence[str] | None = None,
 ) -> list[dict[str, object]]:
     entries: list[dict[str, object]] = []
     root = root.resolve()
@@ -71,6 +75,11 @@ def list_entries(
             dirnames[:] = [d for d in dirnames if d not in IGNORE_DIRS and not d.endswith(".egg-info")]
             filenames = [f for f in filenames if f not in IGNORE_FILES and not f.endswith(".pyc")]
 
+        if exclude_folders:
+            dirnames[:] = [
+                d for d in dirnames if not _folder_excluded((base / d).resolve(), root, exclude_folders)
+            ]
+
         # process subdirectories at this level
         # We use a copy of dirnames for iteration if we plan to prune it for os.walk
         for dirname in list(dirnames):
@@ -83,6 +92,7 @@ def list_entries(
                 include_jsons=include_jsons,
                 joins=joins,
                 exclude=exclude,
+                exclude_contains=exclude_contains,
                 only=only,
                 pattern=pattern
             )
@@ -98,6 +108,7 @@ def list_entries(
                 add_fields, add_depth,
                 joins=joins,
                 exclude=exclude,
+                exclude_contains=exclude_contains,
                 only=only,
                 pattern=pattern
             )
@@ -128,6 +139,27 @@ def list_entries(
     return entries
 
 
+def _folder_excluded(path: Path, root: Path, exclude_folders: Sequence[str]) -> bool:
+    """Return True when a directory matches an excluded folder name or relative path."""
+    relative_path = path.relative_to(root).as_posix()
+    for folder in exclude_folders:
+        normalized = folder.strip().rstrip("/\\").replace("\\", "/")
+        if not normalized:
+            continue
+        if Path(normalized).is_absolute():
+            try:
+                if path == Path(normalized).resolve():
+                    return True
+            except OSError:
+                continue
+        elif "/" in normalized:
+            if relative_path == normalized:
+                return True
+        elif path.name == normalized:
+            return True
+    return False
+
+
 def _process_entry(
     p: Path,
     root: Path,
@@ -137,9 +169,10 @@ def _process_entry(
     add_fields: dict[str, object] | None,
     add_depth: int | None,
     dict_fields: list[tuple[str, str | None]] | None = None,
-    include_jsons: list[tuple[str, str | None]] | None = None,
+    include_jsons: Sequence[tuple[str | None, str | None]] | None = None,
     joins: list[tuple[str, str, str]] | None = None,
-    exclude: list[tuple[str, str]] | None = None,
+    exclude: Sequence[FilterRule] | None = None,
+    exclude_contains: Sequence[FilterRule] | None = None,
     only: list[tuple[str, str]] | None = None,
     pattern: re.Pattern[str] | None = None,
 ) -> dict[str, object] | None:
@@ -163,7 +196,12 @@ def _process_entry(
     if joins:
         _apply_joins(entry, joins)
 
-    if _excluded(entry, exclude, p, root) or not _included(entry, only, p, root) or not _matched(entry, pattern, p, root):
+    if (
+        _excluded(entry, exclude, p, root)
+        or _excluded_contains(entry, exclude_contains, p, root)
+        or not _included(entry, only, p, root)
+        or not _matched(entry, pattern, p, root)
+    ):
         return None
 
     if min_depth is not None and min_depth > 0 and item_depth < min_depth:
@@ -204,9 +242,9 @@ def _apply_dict_fields(
 def _apply_include_jsons(
     entry: dict[str, object], 
     directory_path: Path, 
-    include_jsons: list[tuple[str, str | None]]
+    include_jsons: Sequence[tuple[str | None, str | None]]
 ) -> None:
-    """Read full files and embed their entire parsed JSON dictionary under target key."""
+    """Read full files and embed or merge their entire parsed JSON payload."""
     node_name = str(entry.get("name", directory_path.name))
 
     for key, custom_filename in include_jsons:
@@ -214,8 +252,12 @@ def _apply_include_jsons(
         json_path = directory_path / target_file
         
         file_data = _read_json_file(json_path)
+        if key is None:
+            if isinstance(file_data, dict):
+                entry.update(file_data)
+            continue
         # If the file exists and is valid json, we inject the whole parsed object (list, dict, string...)
-        if file_data is not None: 
+        if file_data is not None:
             entry[key] = file_data
 
 
@@ -246,7 +288,7 @@ def _apply_joins(
                         entry[k] = v
 
 
-def _excluded(entry: dict[str, object], exclude: list[tuple[str, str]] | None, p: Path, root: Path) -> bool:
+def _excluded(entry: dict[str, object], exclude: Sequence[FilterRule] | None, p: Path, root: Path) -> bool:
     """Return True if *entry* matches any of the exclude rules."""
     if not exclude:
         return False
@@ -256,9 +298,31 @@ def _excluded(entry: dict[str, object], exclude: list[tuple[str, str]] | None, p
             func = getattr(_defaults, field_name)
             if callable(func):
                 entry_val = func(p, root)
-        if str(entry_val if entry_val is not None else "") == value:
+        if str(entry_val if entry_val is not None else "") in _filter_value_strings(value):
             return True
     return False
+
+
+def _excluded_contains(entry: dict[str, object], exclude_contains: Sequence[FilterRule] | None, p: Path, root: Path) -> bool:
+    """Return True if *entry* contains any of the exclude values."""
+    if not exclude_contains:
+        return False
+    for field_name, value in exclude_contains:
+        entry_val = entry.get(field_name)
+        if entry_val is None and field_name in _defaults.__dict__:
+            func = getattr(_defaults, field_name)
+            if callable(func):
+                entry_val = func(p, root)
+        entry_text = str(entry_val if entry_val is not None else "").casefold()
+        if any(v.casefold() in entry_text for v in _filter_value_strings(value)):
+            return True
+    return False
+
+
+def _filter_value_strings(value: FilterValue) -> tuple[str, ...]:
+    if isinstance(value, str):
+        return (value,)
+    return tuple(str(v) for v in value)
 
 
 def _included(entry: dict[str, object], only: list[tuple[str, str]] | None, p: Path, root: Path) -> bool:
