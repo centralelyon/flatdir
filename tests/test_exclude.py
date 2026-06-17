@@ -86,6 +86,36 @@ def test_exclude_contains_accepts_value_arrays(tmp_path: Path):
     assert names == ["minutes"]
 
 
+def test_exclude_folder_prunes_folder_and_children(tmp_path: Path):
+    """Excluded folder names should remove the folder and its descendants from traversal."""
+    (tmp_path / "keep").mkdir()
+    (tmp_path / "keep" / "visible.txt").write_text("v")
+    (tmp_path / "skip").mkdir()
+    (tmp_path / "skip" / "hidden.txt").write_text("h")
+
+    entries = list_entries(tmp_path, exclude_folders=["skip"])
+    names = [e["name"] for e in entries]
+
+    assert "keep" in names
+    assert "visible.txt" in names
+    assert "skip" not in names
+    assert "hidden.txt" not in names
+
+
+def test_exclude_folder_accepts_relative_path(tmp_path: Path):
+    """Relative folder paths should only prune the matching folder."""
+    (tmp_path / "keep" / "skip").mkdir(parents=True)
+    (tmp_path / "keep" / "skip" / "hidden.txt").write_text("h")
+    (tmp_path / "other" / "skip").mkdir(parents=True)
+    (tmp_path / "other" / "skip" / "visible.txt").write_text("v")
+
+    entries = list_entries(tmp_path, exclude_folders=["keep/skip"])
+    names = [e["name"] for e in entries]
+
+    assert "hidden.txt" not in names
+    assert "visible.txt" in names
+
+
 def test_exclude_multiple_rules(tmp_path: Path):
     """Multiple exclude rules should all apply (OR logic)."""
     (tmp_path / ".hidden").write_text("h")
@@ -171,6 +201,24 @@ def test_cli_exclude_contains_name_csv_with_no_defaults(tmp_path: Path, capsys):
     assert data == [{"name": "minutes"}]
 
 
+def test_cli_exclude_folder_flag(tmp_path: Path, capsys):
+    """--exclude-folder should remove the named directory and its descendants."""
+    (tmp_path / "keep").mkdir()
+    (tmp_path / "keep" / "visible.txt").write_text("v")
+    (tmp_path / "skip").mkdir()
+    (tmp_path / "skip" / "hidden.txt").write_text("h")
+
+    rc = main(["--exclude-folder", "skip", str(tmp_path)])
+    assert rc == 0
+
+    data = json.loads(capsys.readouterr().out)
+    names = [e["name"] for e in data]
+    assert "keep" in names
+    assert "visible.txt" in names
+    assert "skip" not in names
+    assert "hidden.txt" not in names
+
+
 def test_cli_exclude_missing_argument(capsys):
     """--exclude without a value should return error code 1."""
     rc = main(["--exclude"])
@@ -188,6 +236,13 @@ def test_cli_exclude_bad_format(tmp_path: Path, capsys):
 def test_cli_exclude_contains_bad_format(tmp_path: Path, capsys):
     """--exclude-contains without = separator should return error code 1."""
     rc = main(["--exclude-contains", "name", str(tmp_path)])
+    assert rc == 1
+    assert "error" in capsys.readouterr().err.lower()
+
+
+def test_cli_exclude_folder_missing_argument(capsys):
+    """--exclude-folder without a value should return error code 1."""
+    rc = main(["--exclude-folder"])
     assert rc == 1
     assert "error" in capsys.readouterr().err.lower()
 

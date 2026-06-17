@@ -13,6 +13,7 @@ Options:
   --exclude field=value      Exclude objects precisely matching boolean parameters.
   --exclude-contains field=v1,v2
                              Exclude objects whose field contains any value.
+  --exclude-folder PATH      Exclude a folder name or relative path and its contents.
   --only field=value         Mandate object mapping fields validating correctly.
   --add field=value          Inject static metadata values sequentially across arrays.
   --dict-field KEY[=FILE]    Extract KEY from FILE in each dir (FILE defaults to <dir>.json).
@@ -72,6 +73,7 @@ _FLAGS_WITH_VALUES = {
     "--fields",
     "--exclude",
     "--exclude-contains",
+    "--exclude-folder",
     "--only",
     "--add",
     "--dict-field",
@@ -312,6 +314,21 @@ def main(argv: list[str] | None = None) -> int:
             exclude_contains.append((field_name, _parse_filter_values(value, allow_brackets=False)))
         except IndexError:
             print("error: --exclude-contains requires a field=value argument", file=sys.stderr)
+            return 1
+
+    # parse --exclude-folder flags (repeatable: --exclude-folder NAME_OR_PATH)
+    exclude_folders: list[str] = []
+    while "--exclude-folder" in argv:
+        try:
+            idx = argv.index("--exclude-folder")
+            folder = argv[idx + 1]
+            argv = argv[:idx] + argv[idx + 2 :]
+            if folder.startswith("-"):
+                print("error: --exclude-folder requires a folder name or path", file=sys.stderr)
+                return 1
+            exclude_folders.append(folder)
+        except IndexError:
+            print("error: --exclude-folder requires a folder name or path", file=sys.stderr)
             return 1
 
     # parse --only flags (repeatable: --only field=value)
@@ -598,6 +615,7 @@ def main(argv: list[str] | None = None) -> int:
             ignore_typical=ignore_typical,
             use_defaults=not no_defaults,
             absolute=absolute,
+            exclude_folders=exclude_folders or None,
         )
 
     if auto_id:

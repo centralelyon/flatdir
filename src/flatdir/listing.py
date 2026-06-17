@@ -46,6 +46,7 @@ def list_entries(
     ignore_typical: bool = False,
     use_defaults: bool = True,
     absolute: bool = False,
+    exclude_folders: Sequence[str] | None = None,
 ) -> list[dict[str, object]]:
     entries: list[dict[str, object]] = []
     root = root.resolve()
@@ -73,6 +74,11 @@ def list_entries(
         if ignore_typical:
             dirnames[:] = [d for d in dirnames if d not in IGNORE_DIRS and not d.endswith(".egg-info")]
             filenames = [f for f in filenames if f not in IGNORE_FILES and not f.endswith(".pyc")]
+
+        if exclude_folders:
+            dirnames[:] = [
+                d for d in dirnames if not _folder_excluded((base / d).resolve(), root, exclude_folders)
+            ]
 
         # process subdirectories at this level
         # We use a copy of dirnames for iteration if we plan to prune it for os.walk
@@ -131,6 +137,27 @@ def list_entries(
         entries = entries[:limit]
 
     return entries
+
+
+def _folder_excluded(path: Path, root: Path, exclude_folders: Sequence[str]) -> bool:
+    """Return True when a directory matches an excluded folder name or relative path."""
+    relative_path = path.relative_to(root).as_posix()
+    for folder in exclude_folders:
+        normalized = folder.strip().rstrip("/\\").replace("\\", "/")
+        if not normalized:
+            continue
+        if Path(normalized).is_absolute():
+            try:
+                if path == Path(normalized).resolve():
+                    return True
+            except OSError:
+                continue
+        elif "/" in normalized:
+            if relative_path == normalized:
+                return True
+        elif path.name == normalized:
+            return True
+    return False
 
 
 def _process_entry(
