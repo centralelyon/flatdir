@@ -43,6 +43,7 @@ path Defaults to the current directory '.'
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 import time
@@ -118,324 +119,114 @@ def _parse_filter_values(value: str, keep_empty: bool = False, allow_brackets: b
     return values if keep_empty else [v for v in values if v]
 
 
-def main(argv: list[str] | None = None) -> int:
-    start_time = time.time()
-    argv = argv if argv is not None else sys.argv[1:]
+class _FlatdirArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        raise ValueError(message)
 
-    if "--help" in argv or "-h" in argv:
-        print(__doc__)
-        return 0
+    def exit(self, status: int = 0, message: str | None = None) -> None:
+        if status:
+            raise ValueError(message or "")
+        raise SystemExit(status)
 
-    if argv and argv[0] == "diff":
-        # Handled later after flag parsing
-        pass
 
-    original_argv = list(argv)
-    
-    # parse --limit flag if present
-    limit: int | None = None
-    if "--limit" in argv:
-        try:
-            idx = argv.index("--limit")
-            limit = int(argv[idx + 1])
-            argv = argv[:idx] + argv[idx + 2 :]
-        except (IndexError, ValueError):
-            print("error: --limit requires a valid integer argument", file=sys.stderr)
-            return 1
+def _build_arg_parser() -> argparse.ArgumentParser:
+    parser = _FlatdirArgumentParser(
+        prog="flatdir",
+        add_help=False,
+        allow_abbrev=False,
+    )
+    parser.add_argument("positionals", nargs="*")
+    parser.add_argument("--help", "-h", action="store_true")
+    parser.add_argument("--url", "-u")
+    parser.add_argument("--limit", type=int)
+    parser.add_argument("--depth", type=int)
+    parser.add_argument("--min-depth", type=int, dest="min_depth")
+    parser.add_argument("--add-depth", type=int, dest="add_depth")
+    parser.add_argument("--output")
+    parser.add_argument("--diff", dest="compare_json_path")
+    parser.add_argument("--ics", action="store_true", dest="ics_mode")
+    parser.add_argument("--ics-component", default="VEVENT")
+    parser.add_argument("--subfolders-whitelist")
+    parser.add_argument("--subfolders-separator", default=",")
+    parser.add_argument("--pattern-id-separator", default="-")
+    parser.add_argument("--fields", action="append", default=[])
+    parser.add_argument("--exclude", action="append", default=[])
+    parser.add_argument("--exclude-contains", action="append", default=[])
+    parser.add_argument("--exclude-folder", action="append", default=[])
+    parser.add_argument("--only", action="append", default=[])
+    parser.add_argument("--add", action="append", default=[])
+    parser.add_argument("--dict-field", action="append", default=[])
+    parser.add_argument("--join", action="append", default=[])
+    parser.add_argument("--match")
+    parser.add_argument("--sort", dest="sort_by")
+    parser.add_argument("--desc", action="store_true", dest="sort_desc")
+    parser.add_argument("--tree", action="store_true")
+    parser.add_argument("--nested", action="store_true")
+    parser.add_argument("--ignore-typical", action="store_true", dest="ignore_typical")
+    parser.add_argument("--no-defaults", action="store_true", dest="no_defaults")
+    parser.add_argument("--absolute", action="store_true")
+    parser.add_argument("--id", action="store_true", dest="auto_id")
+    parser.add_argument("--with-headers", action="store_true", dest="with_headers")
+    return parser
 
-    # parse --depth flag if present
-    depth: int | None = None
-    if "--depth" in argv:
-        try:
-            idx = argv.index("--depth")
-            depth = int(argv[idx + 1])
-            argv = argv[:idx] + argv[idx + 2 :]
-        except (IndexError, ValueError):
-            print("error: --depth requires a valid integer argument", file=sys.stderr)
-            return 1
 
-    # parse --min-depth flag if present
-    min_depth: int | None = None
-    if "--min-depth" in argv:
-        try:
-            idx = argv.index("--min-depth")
-            min_depth = int(argv[idx + 1])
-            argv = argv[:idx] + argv[idx + 2 :]
-        except (IndexError, ValueError):
-            print("error: --min-depth requires a valid integer argument", file=sys.stderr)
-            return 1
+def _format_parse_error(message: str) -> str:
+    message = message.strip()
+    if message.startswith("unrecognized arguments: "):
+        unknown = message.removeprefix("unrecognized arguments: ")
+        if " " not in unknown:
+            return f"unrecognized argument: {unknown}"
+    required_messages = {
+        "--limit": "requires a valid integer argument",
+        "--depth": "requires a valid integer argument",
+        "--min-depth": "requires a valid integer argument",
+        "--add-depth": "requires a valid integer argument",
+        "--output": "requires a file path argument",
+        "--diff": "requires a file path argument",
+        "--ics-component": "requires a value",
+        "--subfolders-whitelist": "requires a value",
+        "--subfolders-separator": "requires a value",
+        "--pattern-id-separator": "requires a value",
+        "--fields": "requires a file path argument",
+        "--exclude": "requires a field=value argument",
+        "--exclude-contains": "requires a field=value argument",
+        "--exclude-folder": "requires a folder name or path",
+        "--only": "requires a field=value argument",
+        "--add": "requires a field=value argument",
+        "--dict-field": "requires a KEY[=FILE] argument",
+        "--join": "requires a FILE:REMOTE_KEY[:LOCAL_KEY] argument",
+        "--match": "requires a PATTERN argument",
+        "--sort": "requires a FIELD argument",
+        "--url": "requires a URL argument",
+        "-u": "requires a URL argument",
+    }
+    for flag, text in required_messages.items():
+        if message.startswith(f"argument {flag}: expected one argument"):
+            return f"{flag} {text}"
+        if message.startswith(f"argument {flag}: invalid int value"):
+            return f"{flag} {text}"
+    if message.startswith("argument --url/-u: expected one argument"):
+        return "--url requires a URL argument"
+    return message
 
-    # parse --add-depth flag if present
-    add_depth: int | None = None
-    if "--add-depth" in argv:
-        try:
-            idx = argv.index("--add-depth")
-            add_depth = int(argv[idx + 1])
-            argv = argv[:idx] + argv[idx + 2 :]
-        except (IndexError, ValueError):
-            print("error: --add-depth requires a valid integer argument", file=sys.stderr)
-            return 1
 
-    # parse --output flag if present
-    output: str | None = None
-    if "--output" in argv:
-        try:
-            idx = argv.index("--output")
-            output = argv[idx + 1]
-            argv = argv[:idx] + argv[idx + 2 :]
-        except (IndexError, ValueError):
-            print("error: --output requires a file path argument", file=sys.stderr)
-            return 1
-
-    # parse --diff flag if present
-    compare_json_path: str | None = None
-    if "--diff" in argv:
-        try:
-            idx = argv.index("--diff")
-            compare_json_path = argv[idx + 1]
-            argv = argv[:idx] + argv[idx + 2 :]
-        except (IndexError, ValueError):
-            print("error: --diff requires a file path argument", file=sys.stderr)
-            return 1
-
-    # parse ICS conversion flags
-    ics_mode = False
-    if "--ics" in argv:
-        idx = argv.index("--ics")
-        ics_mode = True
-        argv = argv[:idx] + argv[idx + 1 :]
-
-    ics_component = "VEVENT"
-    if "--ics-component" in argv:
-        try:
-            idx = argv.index("--ics-component")
-            ics_component = argv[idx + 1]
-            argv = argv[:idx] + argv[idx + 2 :]
-        except IndexError:
-            print("error: --ics-component requires a value", file=sys.stderr)
-            return 1
-
-    # parse plugin configuration flags
-    subfolders_whitelist: str | None = None
-    if "--subfolders-whitelist" in argv:
-        try:
-            idx = argv.index("--subfolders-whitelist")
-            subfolders_whitelist = argv[idx + 1]
-            argv = argv[:idx] + argv[idx + 2 :]
-        except IndexError:
-            print("error: --subfolders-whitelist requires a value", file=sys.stderr)
-            return 1
-
-    subfolders_separator = ","
-    if "--subfolders-separator" in argv:
-        try:
-            idx = argv.index("--subfolders-separator")
-            subfolders_separator = argv[idx + 1]
-            argv = argv[:idx] + argv[idx + 2 :]
-        except IndexError:
-            print("error: --subfolders-separator requires a value", file=sys.stderr)
-            return 1
-
-    pattern_id_separator = "-"
-    if "--pattern-id-separator" in argv:
-        try:
-            idx = argv.index("--pattern-id-separator")
-            pattern_id_separator = argv[idx + 1]
-            argv = argv[:idx] + argv[idx + 2 :]
-        except IndexError:
-            print("error: --pattern-id-separator requires a value", file=sys.stderr)
-            return 1
-
-    # parse diff subcommand if present
-    diff_json_path: str | None = None
-    if "diff" in argv:
-        idx = argv.index("diff")
-        if idx + 1 < len(argv):
-            diff_json_path = argv[idx + 1]
-            argv = argv[:idx] + argv[idx + 2 :]
-        else:
-            print("error: diff requires a JSON file argument", file=sys.stderr)
-            return 1
-
-    if compare_json_path is not None and diff_json_path is not None:
-        print("error: use either --diff FILE or diff FILE.json, not both", file=sys.stderr)
-        return 1
-
-    # parse --url/-u flag if present
-    url: str | None = None
-    for url_flag in ("--url", "-u"):
-        if url_flag in argv:
-            try:
-                idx = argv.index(url_flag)
-                url = argv[idx + 1]
-                argv = argv[:idx] + argv[idx + 2 :]
-                if url.startswith("-"):
-                    print(f"error: {url_flag} requires a URL argument", file=sys.stderr)
-                    return 1
-            except IndexError:
-                print(f"error: {url_flag} requires a URL argument", file=sys.stderr)
-                return 1
-            break
-
-    # parse --fields flags (repeatable)
-
-    # parse --fields flags (repeatable)
-    fields = None
-    while "--fields" in argv:
-        try:
-            idx = argv.index("--fields")
-            fields_path = argv[idx + 1]
-            loaded_fields = load_fields_file(fields_path)
-            if fields is None:
-                fields = {}
-            fields.update(loaded_fields)
-            argv = argv[:idx] + argv[idx + 2 :]
-        except IndexError:
-            print("error: --fields requires a file path argument", file=sys.stderr)
-            return 1
-        except (FileNotFoundError, ImportError) as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 1
-
-    # parse --exclude flags (repeatable: --exclude field=value --exclude field2=value2)
-    exclude: list[FilterRule] = []
-    while "--exclude" in argv:
-        try:
-            idx = argv.index("--exclude")
-            raw = argv[idx + 1]
-            argv = argv[:idx] + argv[idx + 2 :]
-            if "=" not in raw:
-                print(
-                    "error: --exclude requires field=value format",
-                    file=sys.stderr,
-                )
-                return 1
-            field_name, _, value = raw.partition("=")
-            exclude.append((field_name, _parse_filter_values(value, keep_empty=True)))
-        except IndexError:
-            print("error: --exclude requires a field=value argument", file=sys.stderr)
-            return 1
-
-    # parse --exclude-contains flags (repeatable: --exclude-contains field=value1,value2)
-    exclude_contains: list[FilterRule] = []
-    while "--exclude-contains" in argv:
-        try:
-            idx = argv.index("--exclude-contains")
-            raw = argv[idx + 1]
-            argv = argv[:idx] + argv[idx + 2 :]
-            if "=" not in raw:
-                print(
-                    "error: --exclude-contains requires field=value format",
-                    file=sys.stderr,
-                )
-                return 1
-            field_name, _, value = raw.partition("=")
-            exclude_contains.append((field_name, _parse_filter_values(value, allow_brackets=False)))
-        except IndexError:
-            print("error: --exclude-contains requires a field=value argument", file=sys.stderr)
-            return 1
-
-    # parse --exclude-folder flags (repeatable: --exclude-folder NAME_OR_PATH)
-    exclude_folders: list[str] = []
-    while "--exclude-folder" in argv:
-        try:
-            idx = argv.index("--exclude-folder")
-            folder = argv[idx + 1]
-            argv = argv[:idx] + argv[idx + 2 :]
-            if folder.startswith("-"):
-                print("error: --exclude-folder requires a folder name or path", file=sys.stderr)
-                return 1
-            exclude_folders.append(folder)
-        except IndexError:
-            print("error: --exclude-folder requires a folder name or path", file=sys.stderr)
-            return 1
-
-    # parse --only flags (repeatable: --only field=value)
-    only: list[tuple[str, str]] = []
-    while "--only" in argv:
-        try:
-            idx = argv.index("--only")
-            raw = argv[idx + 1]
-            argv = argv[:idx] + argv[idx + 2 :]
-            if "=" in raw:
-                field_name, _, value = raw.partition("=")
-                if value.startswith("[") and value.endswith("]"):
-                    try:
-                        for v in json.loads(value):
-                            only.append((field_name, str(v)))
-                        continue
-                    except json.JSONDecodeError:
-                        for v in value[1:-1].split(","):
-                            if v.strip():
-                                only.append((field_name, v.strip().strip("'\"")))
-                        continue
-                only.append((field_name, value))
-            else:
-                # Existence check: only the field name is provided
-                only.append((raw, None))
-        except IndexError:
-            print("error: --only requires a field=value argument", file=sys.stderr)
-            return 1
-
-    # parse --add flags (repeatable: --add field=value)
-    add_fields: dict[str, object] = {}
-    while "--add" in argv:
-        try:
-            idx = argv.index("--add")
-            raw = argv[idx + 1]
-            argv = argv[:idx] + argv[idx + 2 :]
-            if "=" not in raw:
-                print(
-                    "error: --add requires field=value format",
-                    file=sys.stderr,
-                )
-                return 1
-            field_name, _, value = raw.partition("=")
-            add_fields[field_name] = _parse_value(value)
-        except IndexError:
-            print("error: --add requires a field=value argument", file=sys.stderr)
-            return 1
-
-    # parse --dict-field flags (repeatable: --dict-field KEY[=FILE])
-    dict_fields: list[tuple[str, str | None]] = []
-    while "--dict-field" in argv:
-        try:
-            idx = argv.index("--dict-field")
-            raw = argv[idx + 1]
-            argv = argv[:idx] + argv[idx + 2 :]
-            if "=" in raw:
-                key, _, filename = raw.partition("=")
-                dict_fields.append((key, filename))
-            else:
-                dict_fields.append((raw, None))
-        except IndexError:
-            print("error: --dict-field requires a KEY[=FILE] argument", file=sys.stderr)
-            return 1
-
-    # parse --include-json flags (repeatable: --include-json [KEY=FILE])
-    # and --merge-json flags (repeatable: --merge-json [FILE]).
-    # A None key means the parsed JSON object should be merged into the entry.
+def _extract_include_jsons(argv: list[str]) -> tuple[list[str], list[tuple[str | None, str | None]]]:
+    """Preserve legacy optional-value parsing for --include-json and --merge-json."""
     include_jsons: list[tuple[str | None, str | None]] = []
     while "--include-json" in argv or "--merge-json" in argv:
         include_idx = argv.index("--include-json") if "--include-json" in argv else len(argv)
         merge_idx = argv.index("--merge-json") if "--merge-json" in argv else len(argv)
         idx = min(include_idx, merge_idx)
         merge = argv[idx] == "--merge-json"
-        
-        # Check if there is a next argument that isn't a flag and isn't the positional path.
-        # If there is another positional argument for the path or the value has '=' syntax,
-        # treat this as the include-json option value.
+
         has_value = False
         raw = ""
-        
         if idx + 1 < len(argv):
             next_arg = argv[idx + 1]
-            if not next_arg.startswith("-"):
-                # It might be the path. If it's the path, it would be the last argument
-                if _has_other_positional(argv, idx) or "=" in next_arg:
-                    has_value = True
-                    raw = next_arg
-                    
+            if not next_arg.startswith("-") and (_has_other_positional(argv, idx) or "=" in next_arg):
+                has_value = True
+                raw = next_arg
+
         if has_value:
             argv = argv[:idx] + argv[idx + 2 :]
             if merge:
@@ -449,125 +240,139 @@ def main(argv: list[str] | None = None) -> int:
         else:
             argv = argv[:idx] + argv[idx + 1 :]
             include_jsons.append((None if merge else "include", None))
+    return argv, include_jsons
 
-    # parse --join flags (repeatable: --join FILE:REMOTE_KEY[:LOCAL_KEY])
+
+def _parse_filter_rules(raw_rules: Sequence[str], option: str, *, contains: bool = False) -> list[FilterRule]:
+    rules: list[FilterRule] = []
+    for raw in raw_rules:
+        if "=" not in raw:
+            raise ValueError(f"{option} requires field=value format")
+        field_name, _, value = raw.partition("=")
+        rules.append((field_name, _parse_filter_values(value, keep_empty=not contains, allow_brackets=not contains)))
+    return rules
+
+
+def _parse_only_rules(raw_rules: Sequence[str]) -> list[tuple[str, str | None]]:
+    only: list[tuple[str, str | None]] = []
+    for raw in raw_rules:
+        if "=" in raw:
+            field_name, _, value = raw.partition("=")
+            if value.startswith("[") and value.endswith("]"):
+                try:
+                    only.extend((field_name, str(v)) for v in json.loads(value))
+                    continue
+                except json.JSONDecodeError:
+                    only.extend((field_name, v.strip().strip("'\"")) for v in value[1:-1].split(",") if v.strip())
+                    continue
+            only.append((field_name, value))
+        else:
+            only.append((raw, None))
+    return only
+
+
+def _parse_add_fields(raw_fields: Sequence[str]) -> dict[str, object]:
+    add_fields: dict[str, object] = {}
+    for raw in raw_fields:
+        if "=" not in raw:
+            raise ValueError("--add requires field=value format")
+        field_name, _, value = raw.partition("=")
+        add_fields[field_name] = _parse_value(value)
+    return add_fields
+
+
+def _parse_dict_fields(raw_fields: Sequence[str]) -> list[tuple[str, str | None]]:
+    dict_fields: list[tuple[str, str | None]] = []
+    for raw in raw_fields:
+        if "=" in raw:
+            key, _, filename = raw.partition("=")
+            dict_fields.append((key, filename))
+        else:
+            dict_fields.append((raw, None))
+    return dict_fields
+
+
+def _parse_joins(raw_joins: Sequence[str]) -> list[tuple[str, str, str]]:
     joins: list[tuple[str, str, str]] = []
-    while "--join" in argv:
-        try:
-            idx = argv.index("--join")
-            raw = argv[idx + 1]
-            argv = argv[:idx] + argv[idx + 2 :]
-            
-            parts = raw.split(":")
-            if len(parts) == 2:
-                filename, remote_key = parts
-                local_key = "name"
-                joins.append((filename, remote_key, local_key))
-            elif len(parts) == 3:
-                filename, remote_key, local_key = parts
-                joins.append((filename, remote_key, local_key))
-            else:
-                print("error: --join requires FILE:REMOTE_KEY[:LOCAL_KEY] format", file=sys.stderr)
-                return 1
-        except IndexError:
-            print("error: --join requires a FILE:REMOTE_KEY[:LOCAL_KEY] argument", file=sys.stderr)
+    for raw in raw_joins:
+        parts = raw.split(":")
+        if len(parts) == 2:
+            filename, remote_key = parts
+            joins.append((filename, remote_key, "name"))
+        elif len(parts) == 3:
+            filename, remote_key, local_key = parts
+            joins.append((filename, remote_key, local_key))
+        else:
+            raise ValueError("--join requires FILE:REMOTE_KEY[:LOCAL_KEY] format")
+    return joins
+
+
+def _load_fields(paths: Sequence[str]) -> dict[str, object] | None:
+    fields = None
+    for fields_path in paths:
+        loaded_fields = load_fields_file(fields_path)
+        if fields is None:
+            fields = {}
+        fields.update(loaded_fields)
+    return fields
+
+
+def main(argv: list[str] | None = None) -> int:
+    start_time = time.time()
+    argv = list(argv if argv is not None else sys.argv[1:])
+
+    original_argv = list(argv)
+    argv, include_jsons = _extract_include_jsons(argv)
+
+    try:
+        args = _build_arg_parser().parse_args(argv)
+    except ValueError as exc:
+        print(f"error: {_format_parse_error(str(exc))}", file=sys.stderr)
+        return 1
+
+    if args.help:
+        print(__doc__)
+        return 0
+
+    diff_json_path: str | None = None
+    positionals = list(args.positionals)
+    if "diff" in positionals:
+        idx = positionals.index("diff")
+        if idx + 1 < len(positionals):
+            diff_json_path = positionals[idx + 1]
+            positionals = positionals[:idx] + positionals[idx + 2 :]
+        else:
+            print("error: diff requires a JSON file argument", file=sys.stderr)
             return 1
 
-    # parse --match flag if present
-    match: str | None = None
-    if "--match" in argv:
-        try:
-            idx = argv.index("--match")
-            match = argv[idx + 1]
-            argv = argv[:idx] + argv[idx + 2 :]
-        except IndexError:
-            print("error: --match requires a PATTERN argument", file=sys.stderr)
-            return 1
+    compare_json_path = args.compare_json_path
+    if compare_json_path is not None and diff_json_path is not None:
+        print("error: use either --diff FILE or diff FILE.json, not both", file=sys.stderr)
+        return 1
 
-    # parse --sort flag if present
-    sort_by: str | None = None
-    if "--sort" in argv:
-        try:
-            idx = argv.index("--sort")
-            sort_by = argv[idx + 1]
-            argv = argv[:idx] + argv[idx + 2 :]
-        except IndexError:
-            print("error: --sort requires a FIELD argument", file=sys.stderr)
-            return 1
+    try:
+        fields = _load_fields(args.fields)
+        exclude = _parse_filter_rules(args.exclude, "--exclude")
+        exclude_contains = _parse_filter_rules(args.exclude_contains, "--exclude-contains", contains=True)
+        only = _parse_only_rules(args.only)
+        add_fields = _parse_add_fields(args.add)
+        dict_fields = _parse_dict_fields(args.dict_field)
+        joins = _parse_joins(args.join)
+    except (FileNotFoundError, ImportError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
 
-    # parse --desc flag if present
-    sort_desc: bool = False
-    if "--desc" in argv:
-        idx = argv.index("--desc")
-        sort_desc = True
-        argv = argv[:idx] + argv[idx + 1 :]
-
-    # parse --tree flag if present
-    tree: bool = False
-    if "--tree" in argv:
-        idx = argv.index("--tree")
-        tree = True
-        argv = argv[:idx] + argv[idx + 1 :]
-
-    # parse --nested flag if present
-    nested: bool = False
-    if "--nested" in argv:
-        idx = argv.index("--nested")
-        nested = True
-        argv = argv[:idx] + argv[idx + 1 :]
-
-    # parse --ignore-typical flag if present
-    ignore_typical: bool = False
-    if "--ignore-typical" in argv:
-        idx = argv.index("--ignore-typical")
-        ignore_typical = True
-        argv = argv[:idx] + argv[idx + 1 :]
-
-    # parse --no-defaults flag if present
-    no_defaults: bool = False
-    if "--no-defaults" in argv:
-        idx = argv.index("--no-defaults")
-        no_defaults = True
-        argv = argv[:idx] + argv[idx + 1 :]
-
-    # parse --absolute flag if present
-    absolute: bool = False
-    if "--absolute" in argv:
-        idx = argv.index("--absolute")
-        absolute = True
-        argv = argv[:idx] + argv[idx + 1 :]
-
-    # parse --id flag if present
-    auto_id: bool = False
-    if "--id" in argv:
-        idx = argv.index("--id")
-        auto_id = True
-        argv = argv[:idx] + argv[idx + 1 :]
-
-    # parse --with-headers flag if present
-    with_headers: bool = False
-    if "--with-headers" in argv:
-        idx = argv.index("--with-headers")
-        with_headers = True
-        argv = argv[:idx] + argv[idx + 1 :]
-
-    # check for unknown flags or too many arguments
-    positionals = []
-    for arg in argv:
-        if arg.startswith("-"):
-            print(f"error: unrecognized argument: {arg}", file=sys.stderr)
-            return 1
-        positionals.append(arg)
-        
     if len(positionals) > 1:
         print("error: too many positional arguments", file=sys.stderr)
         return 1
 
+    url = args.url
     if url is not None and positionals:
         print("error: use either --url URL or a local path, not both", file=sys.stderr)
         return 1
 
     path = Path(positionals[0]) if positionals else Path(".")
+    ics_mode = args.ics_mode
     if url is None and path.is_file() and path.suffix.lower() in {".ics", ".ical"}:
         ics_mode = True
 
@@ -577,7 +382,7 @@ def main(argv: list[str] | None = None) -> int:
         or dict_fields
         or include_jsons
         or joins
-        or absolute
+        or args.absolute
     ):
         print(
             "error: --url cannot be combined with local path options: "
@@ -599,6 +404,27 @@ def main(argv: list[str] | None = None) -> int:
     elif not path.is_dir():
         print(f"path is not a directory: {path}", file=sys.stderr)
         return 2
+
+    limit = args.limit
+    depth = args.depth
+    min_depth = args.min_depth
+    add_depth = args.add_depth
+    output = args.output
+    ics_component = args.ics_component
+    subfolders_whitelist = args.subfolders_whitelist
+    subfolders_separator = args.subfolders_separator
+    pattern_id_separator = args.pattern_id_separator
+    exclude_folders = args.exclude_folder
+    match = args.match
+    sort_by = args.sort_by
+    sort_desc = args.sort_desc
+    tree = args.tree
+    nested = args.nested
+    ignore_typical = args.ignore_typical
+    no_defaults = args.no_defaults
+    absolute = args.absolute
+    auto_id = args.auto_id
+    with_headers = args.with_headers
 
     if no_defaults and (fields is None or "name" not in fields):
         from .plugins import defaults as _defaults
