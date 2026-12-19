@@ -1,10 +1,9 @@
 [project]
 name = "flatdir"
 description = "A Python library to create a flat JSON index of files and directories."
-readme = "docs/index.md"
+readme = "README.md"
 requires-python = ">=3.10,<4"
 license = "MIT"
-authors = [{ name = "Your Name" }]
 classifiers = [
   "Natural Language :: English",
   "Programming Language :: Python :: 3",
@@ -22,8 +21,8 @@ dynamic = ["version"]
 version = {attr = "flatdir.__version__"}
 
 [project.urls]
-Homepage = "https://github.com/romsson/flatdir"
-Repository = "https://github.com/romsson/flatdir"
+Homepage = "https://github.com/centralelyon/flatdir"
+Repository = "https://github.com/centralelyon/flatdir"
 
 [dependency-groups]
 tests = [
