@@ -36,6 +36,8 @@ def test_diff_option_with_headers_wrapped_flatdir_json(tmp_path: Path, capsys):
     baseline = tmp_path / "baseline_with_headers.json"
     rc = main([str(scan_dir), "--with-headers", "--output", str(baseline)])
     assert rc == 0
+    baseline_data = json.loads(baseline.read_text(encoding="utf-8"))
+    assert "--output" not in baseline_data["headers"]["command"]
 
     (scan_dir / "b.txt").write_text("b")
 

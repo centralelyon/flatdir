@@ -1,8 +1,8 @@
 # flatdir
 
-A Python library to create a flat JSON index of files and directories.
+A Python library to create a flat [JSON](https://www.json.org/) index of files and directories.
 
-A simple example with the following directory structure:
+For instance the following directory structure:
 
 ```
 ├── dir_1
@@ -10,7 +10,7 @@ A simple example with the following directory structure:
 └── file_2.txt
 ```
 
-..it generates the following flat array of dicts as a JSON file:
+..generates the following flat array of dicts as a JSON file:
 
 ```
 [
@@ -34,11 +34,13 @@ A simple example with the following directory structure:
 
 ## Installation
 
+Editable version:
+
 ```bash
 pip install -e .
 ```
 
-Or from PyPI:
+Or from [PyPI](https://pypi.org/project/flatdir/):
 
 ```bash
 pip install flatdir
@@ -424,10 +426,16 @@ python -m flatdir . --no-defaults --add custom_field=NA
 python -m flatdir . --id
 ```
 
-`--with-headers` to wrap the dictionary inside an envelope including `headers` (execution stats) and `entries` (the actual layout payload):
+`--with-headers` to wrap the dictionary inside an envelope including `headers` (execution stats and replay arguments) and `entries` (the actual layout payload):
 
 ```bash
 python -m flatdir . --with-headers
+```
+
+Use `--with-command-header` when you specifically want a header containing the arguments needed to regenerate the flat JSON after the location:
+
+```bash
+python -m flatdir . --with-command-header --output flat.json
 ```
 
 The resulting JSON is:
@@ -435,10 +443,11 @@ The resulting JSON is:
 ```json
 {
     "headers": {
-        "root": ".",
-        "count": 123456,
-        "duration": 123.456,
-        "timestamp": "2026-03-04T11:14:40.123456"
+        "generated_at": "2026-03-04T11:14:40.123456+00:00",
+        "execution_time_seconds": 0.1234,
+        "location": ".",
+        "command": "--with-command-header",
+        "entries_count": 123456
     },
     "entries": [
         {
@@ -451,6 +460,18 @@ The resulting JSON is:
         ...
     ]
 }
+```
+
+To regenerate the flat JSON from the arguments stored in a JSON file header:
+
+```bash
+python -m flatdir . $(python -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["headers"]["command"])' flat.json) --output flat-regenerated.json
+```
+
+You can also compare the stored entries with a fresh run of the header command:
+
+```bash
+python -m flatdir diff flat.json
 ```
 
 Additional fields can be added as plugins. See `src/flatdir/plugins` for examples. But you can also use other tools to add fields to the JSON output. For example, you can use [`ntt`](https://github.com/centralelyon/ntt) to add EXIF data to the JSON output:
@@ -471,7 +492,8 @@ Additional fields can be added as plugins. See `src/flatdir/plugins` for example
 
 ## Similar or related tools
 
-- [jq](https://jqlang.org/) - A command-line JSON processor that can be used to manipulate and query JSON data, including file metadata. Helpful for instance to display only the first entry `python3.14 -m flatdir . | jq -s '.[0]'`
+- [jq](https://jqlang.org/) - A command-line JSON processor that can be used to manipulate and query JSON data, including file metadata. Helpful for instance to display only the first entry `python3.14 -m flatdir . | jq -s '.[0]'`. 
+- `jq` - Can also be useful to check if a JSON produced by `flatdir` is valid `jq empty file.json`
 - [Nginx Autoindex](https://nginx.org/en/docs/http/ngx_http_autoindex_module.html#autoindex_format) or [Apache mode_autoindex](https://httpd.apache.org/docs/current/mod/mod_autoindex.html) - For serving static files with directory listing capabilities as JSON.
 - [gron](https://github.com/tomnomnom/gron) - A command-line tool that transforms JSON into a flat, line-oriented format, making it easier to grep and manipulate with other command-line tools.
 - [dasel](https://github.com/TomWright/dasel) - A command-line tool for querying and manipulating data structures like JSON, YAML, and XML, to extract file metadata.

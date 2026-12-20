@@ -31,6 +31,7 @@ Options:
   --absolute                 Include absolute path in the path field.
   --id                       Inject an auto-incrementing integer sequence post-sorting.
   --with-headers             Envelope the JSON payload mapping runtime stats arrays.
+  --with-command-header      Envelope the JSON payload with replay arguments after the location.
   --ics                      Convert an ICS file to flatdir JSON entries.
   --ics-component NAME       ICS component to emit (default: VEVENT). Use ALL for every component.
   --subfolders-whitelist S   Comma-separated folder names kept by the subfolders plugin.
@@ -167,6 +168,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--absolute", action="store_true")
     parser.add_argument("--id", action="store_true", dest="auto_id")
     parser.add_argument("--with-headers", action="store_true", dest="with_headers")
+    parser.add_argument("--with-command-header", action="store_true", dest="with_command_header")
     return parser
 
 
@@ -317,6 +319,35 @@ def _load_fields(paths: Sequence[str]) -> dict[str, object] | None:
     return fields
 
 
+def _generation_command(argv: Sequence[str]) -> str:
+    """Return replay arguments after the target location, without output redirection."""
+    replay_args: list[str] = []
+    skip_next = False
+    for arg in argv:
+        if skip_next:
+            skip_next = False
+            continue
+        if arg == "--output":
+            skip_next = True
+            continue
+        if arg.startswith("--output="):
+            continue
+        replay_args.append(arg)
+
+    skip_next = False
+    for index, arg in enumerate(replay_args):
+        if skip_next:
+            skip_next = False
+            continue
+        if arg in _FLAGS_WITH_VALUES:
+            skip_next = True
+            continue
+        if arg.startswith("-"):
+            continue
+        return shlex.join(replay_args[index + 1 :])
+    return shlex.join(replay_args)
+
+
 def main(argv: list[str] | None = None) -> int:
     start_time = time.time()
     argv = list(argv if argv is not None else sys.argv[1:])
@@ -424,7 +455,7 @@ def main(argv: list[str] | None = None) -> int:
     no_defaults = args.no_defaults
     absolute = args.absolute
     auto_id = args.auto_id
-    with_headers = args.with_headers
+    with_headers = args.with_headers or args.with_command_header
 
     if no_defaults and (fields is None or "name" not in fields):
         from .plugins import defaults as _defaults
@@ -532,7 +563,8 @@ def main(argv: list[str] | None = None) -> int:
         headers = {
             "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "execution_time_seconds": round(time.time() - start_time, 4),
-            "command": "python -m flatdir " + shlex.join(original_argv),
+            "location": url if url is not None else str(path),
+            "command": _generation_command(original_argv),
             "entries_count": len(entries)
         }
         out_data = {
@@ -553,12 +585,19 @@ def main(argv: list[str] | None = None) -> int:
             return 1
             
         command_str = old_data["headers"].get("command", "")
-        if not command_str.startswith("python -m flatdir"):
-            print("error: diff source headers must contain a valid flatdir command", file=sys.stderr)
+        if not isinstance(command_str, str):
+            print("error: diff source headers must contain valid flatdir arguments", file=sys.stderr)
             return 1
             
-        # Extract arguments from the command string to run the current state
-        cmd_argv = shlex.split(command_str)[3:]
+        # Extract arguments from the stored command to run the current state.
+        # New headers store only args after the location; old headers stored
+        # the full "python -m flatdir ..." command, so keep accepting both.
+        split_command = shlex.split(command_str)
+        if split_command[:3] == ["python", "-m", "flatdir"]:
+            cmd_argv = split_command[3:]
+        else:
+            location = old_data["headers"].get("location", ".")
+            cmd_argv = [str(location), *split_command]
         
         # Run the command recursively to get fresh state (not using 'entries' from above
         # because the current execution flags might differ from the original command in the JSON)
