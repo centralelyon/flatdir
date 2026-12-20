@@ -488,11 +488,29 @@ Additional fields can be added as plugins. See `src/flatdir/plugins` for example
 
 - Validate your file inventory with [Great Expectations](https://greatexpectations.io/): generate a flat JSON index with `python -m flatdir . --output index.json`, load it as a pandas DataFrame, and define expectations on file metadata (entry count, naming conventions, allowed extensions, size thresholds, etc.) to detect structural regressions in your dataset directories. See [`examples/validate_with_great_expectations.py`](examples/validate_with_great_expectations.py) for a ready-to-run example.
 
-- 
+### Map and reduce with jq
+
+Use `jq` to transform or summarize the JSON array produced by flatdir.
+
+**Map:** keep files and transform each entry into its name and size in KiB:
+
+```bash
+python -m flatdir . | jq 'map(select(.type == "file") | {name, size_kib: ((.size // 0) / 1024)})'
+```
+
+**Reduce:** count files and sum their sizes in bytes into one summary object:
+
+```bash
+python -m flatdir . | jq 'reduce (.[] | select(.type == "file")) as $file ({file_count: 0, total_bytes: 0}; .file_count += 1 | .total_bytes += ($file.size // 0))'
+```
+
+Missing sizes count as zero. An empty input array produces a count and total of zero.
+With `--with-headers`, prefix either jq expression with `.entries |` to operate on
+the entries array. No `jq -s` is needed because flatdir already outputs an array.
 
 ## Similar or related tools
 
-- [jq](https://jqlang.org/) - A command-line JSON processor that can be used to manipulate and query JSON data, including file metadata. Helpful for instance to display only the first entry `python3.14 -m flatdir . | jq -s '.[0]'`. 
+- [jq](https://jqlang.org/) - A command-line JSON processor that can be used to manipulate and query JSON data, including file metadata. Helpful for instance to display only the first entry `python3.14 -m flatdir . | jq '.[0:1]'`. 
 - `jq` - Can also be useful to check if a JSON produced by `flatdir` is valid `jq empty file.json`
 - [Nginx Autoindex](https://nginx.org/en/docs/http/ngx_http_autoindex_module.html#autoindex_format) or [Apache mode_autoindex](https://httpd.apache.org/docs/current/mod/mod_autoindex.html) - For serving static files with directory listing capabilities as JSON.
 - [gron](https://github.com/tomnomnom/gron) - A command-line tool that transforms JSON into a flat, line-oriented format, making it easier to grep and manipulate with other command-line tools.
