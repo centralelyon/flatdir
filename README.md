@@ -50,6 +50,12 @@ More examples are available at the bottom of this README.md file.
 
 ## Usage
 
+Display the installed version:
+
+```bash
+python -m flatdir --version
+```
+
 ```bash
 python -m flatdir .
 ```

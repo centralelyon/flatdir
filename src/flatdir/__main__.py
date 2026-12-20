@@ -38,6 +38,7 @@ Options:
   --subfolders-separator S   Separator for --subfolders-whitelist (default: comma).
   --pattern-id-separator S   Separator used by the pattern_ids plugin (default: hyphen).
   --help, -h                 Show this help menu and exit.
+  --version                  Show the installed package version and exit.
 
 path Defaults to the current directory '.'
 """
@@ -53,6 +54,7 @@ import shlex
 from pathlib import Path
 from typing import Sequence
 
+from . import __version__
 from .listing import list_entries
 from .plugins_loader import load_fields_file
 from .compare import compare_entries
@@ -138,6 +140,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("positionals", nargs="*")
     parser.add_argument("--help", "-h", action="store_true")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--url", "-u")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--depth", type=int)
